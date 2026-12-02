@@ -61,6 +61,61 @@ export function commandFor(state) {
   }
 }
 
+/* HAS A RELEASED PHONE HEARD THAT IT IS FREE?
+   =========================================================================================
+     "Please check 351555818189936. On ground they say its on network and still locked"
+
+   Achia writes the office's decision and nothing else. The handset only acts when a check-in
+   of its own is answered with `retire` -- so between the button and that check-in the phone
+   is exactly as it was: still managed, and still locked if it was locked. The register went
+   green ("imeachiwa") the moment the button was pressed. That phone had been released two and
+   a half hours earlier and was still showing our lock screen in a shop, because the network
+   it sat on had no working internet; the office saw a freed handset, the shop saw a locked
+   one, and nothing on any screen said both were true.
+
+   The row already holds the two moments that settle it, both stamped by this server's clock:
+   when the release was written, and when the phone last checked in.
+
+     not heard   no check-in since the release. Nothing has changed on the handset.
+     heard       a check-in arrived after the release, so it was answered `retire`.
+
+   WHAT "HEARD" DOES NOT PROVE, said here so no screen claims it: that the handset then let
+   go. It reports its screen as the request LEAVES, before it reads the answer, and a phone
+   that has stepped down never speaks again -- so `reported` stays whatever it was for good,
+   and there is no later word from it to read. What the register can see is the silence that
+   follows: a freed phone goes quiet at once, while one whose step-down the system refused
+   keeps checking in (Beat.java retries the release on every beat). So `quiet` rides along --
+   true once the last check-in is RELEASE_QUIET_MS old. A phone still talking a quarter of an
+   hour after it heard did not let go; one that went offline in that time looks the same as
+   one that is free, and that is the honest limit of a row.
+
+   A phone that SHIFTED to the other office is not a release in this sense -- it told us it
+   left (shifted(), below) and beats there now -- so it gets no reading at all.
+
+   ONE TEST for "has it checked in since it was released", used by this and by the two
+   guards in portal.js that already asked the same question in their own words (Funga on a
+   released phone; Futa on one that is still ours). `released_at` where the read has it,
+   `state_at` where it does not: on a released row the two are the same instant, written
+   together by deviceSetState. */
+export const RELEASE_QUIET_MS = 15 * 60 * 1000;
+function releasedMs(r) {
+  const t = Date.parse((r && (r.released_at || r.state_at)) || '');
+  return Number.isFinite(t) ? t : 0;
+}
+export function spokeSinceRelease(r) {
+  const spoke = r && r.last_seen ? Date.parse(r.last_seen) : 0;
+  const freed = releasedMs(r);
+  return !!(spoke && freed && spoke > freed);
+}
+export function releaseHearing(r, nowMs = Date.now()) {
+  if (S(r && r.state) !== 'released' || S(r.state_by) === 'shift') return null;
+  // Released with no moment on record: say nothing rather than guess which side of it a beat fell.
+  if (!releasedMs(r)) return null;
+  if (!spokeSinceRelease(r)) return { state: 'pending', heardAt: null, quiet: false };
+  const heardAt = Date.parse(r.last_seen);
+  return { state: 'heard', heardAt, quiet: nowMs - heardAt >= RELEASE_QUIET_MS };
+}
+
 /* THE FOUR LINES ON A LOCKED PHONE, and why every one of them comes from here.
    =========================================================================================
    The shape was specified by the person who has to answer the calls:

@@ -1100,6 +1100,56 @@ Three things worth being exact about:
 
 ---
 
+## Achia ordered is not achia heard — what the row says about a released phone
+
+> *"Please check 351555818189936. On ground they say its on network and still locked"*
+
+**Achia is an order, like Funga.** It writes the office's decision on the row and nothing else.
+The handset acts only when a check-in of its own is answered with it — so between the button and
+that check-in the phone is exactly as it was: still managed, and still locked if it was locked.
+
+That phone was released by the office at 10:21 and was still showing our lock screen in a shop
+at noon. Nothing was broken. Its last check-in was the evening before; the network it sat on
+that morning had no working internet, so it had never been told. The row read a green
+*imeachiwa* from the second the button was pressed. The shop saw a locked phone, the office saw
+a freed one, and no screen said both were true.
+
+**The green line on the lock screen — "Mtandao upo / Online" — only means a network is
+attached.** It is true on a Wi‑Fi that has no internet behind it and on a SIM with no bundle.
+It does not say the office was reached.
+
+The row has always held the two moments that settle it: when the release was written, and when
+the phone last checked in. The Devices table, the search box and the row's drawer now read them:
+
+| The chip | What it means | What to do |
+|---|---|---|
+| **imeachiwa · bado haijasikia** (amber) | No check-in since the release. Nothing has changed on the phone. | Get it onto internet that really works — a Wi‑Fi another phone can browse on, or data with a bundle. Joining a network makes it check in within seconds; a restart also forces one, and once a day opens the boot window. |
+| **imeachiwa · imesikia 12:59:24**, *angalia tena baada ya dk 15* | A check-in arrived after the release and was answered with it. Too soon to say more. | Look again in a quarter of an hour. |
+| **imeachiwa · imesikia 12:59:24**, *kimya tangu hapo* | It heard, and has been silent for fifteen minutes or more. This is what a freed handset looks like. | Nothing. |
+| **imeachiwa** (plain) | No reading: the row has no release moment, or the phone shifted to the other office. | — |
+
+The **Zimeachiwa** tile counts the ones still waiting: *N bado hazijasikia*.
+
+**What "heard" does not prove, and no screen claims it:** that the handset then let go. A phone
+reports its screen as the request *leaves*, before it reads the answer — and one that has
+stepped down forgets its token and never speaks again. So **`Simu inasema` stays at whatever it
+last said, for good**: a freed phone that was locked reads *locked* on the register for ever.
+That is not a fault and not a phone still locked; it is the last word of a phone that has gone.
+
+What the register *can* see is the silence afterwards. A freed handset goes quiet at once. One
+whose step-down the system refused keeps checking in, and retries the release on every beat —
+so **a released phone still checking in a quarter of an hour after it heard did not let go**,
+and the cable release below is the way out. (Futa already refuses to delete such a row.) A
+phone that heard and then lost its network looks the same as one that is free; a row cannot
+tell those apart, and the person holding the phone can.
+
+One rule decides all of this — `releaseHearing` in `api/_lib/device-core.js` — and the two
+guards that already asked "has it spoken since it was released" (Funga on a released phone,
+Futa on one still ours) now ask it there too. It is a reading of the row: it adds no query to
+the Devices list and nothing at all to the handset's check-in.
+
+---
+
 ## Never rotate a token on a phone that is in the field
 
 > *"so the tokens should be autoupdated"*

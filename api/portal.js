@@ -4,7 +4,7 @@ import { supabase, fetchAll } from './_lib/supabase.js';
 import { withApi, gatedUser, isReadOnly, suspendedOn, isAdminRole, USER_TABS, EXTRA_TABS,
   clearRolesCache } from './_lib/auth.js';
 import { clearSystemOpenCache } from './_lib/system-gate.js';
-import { noteDeviceSettingsWritten, composeLockWords } from './_lib/device-core.js';
+import { noteDeviceSettingsWritten, composeLockWords, releaseHearing, spokeSinceRelease } from './_lib/device-core.js';
 import { audited, AUDITED, auditList } from './_lib/audit.js';
 import { todayKey, addDaysKey, weekMondayKey, TZ_OFFSET_MS } from './_lib/time.js';
 import { sendMail, noticeHtml } from './_lib/mail.js';
@@ -4910,6 +4910,8 @@ const FNS = {
     const HOURS = 36 * 3600 * 1000;      // silent longer than this and it is worth asking why
     const out = rows.map(r => {
       const seen = r.last_seen ? Date.parse(r.last_seen) : null;
+      // Has a released phone heard it? One rule, in device-core.js -- see releaseHearing.
+      const rel = releaseHearing(r, now);
       return { ...r,
         neverSeen: !seen,
         silentHours: seen ? Math.round((now - seen) / 3600000) : null,
@@ -4940,6 +4942,16 @@ const FNS = {
         // The honest three-way reading of a lock order, never collapsed into a boolean.
         lockState: r.state !== 'locked' ? null
           : (r.reported === 'locked' ? 'confirmed' : 'pending'),
+        /* AND THE SAME HONESTY FOR A RELEASE. Achia ORDERED is not Achia HEARD: until a
+           check-in of the phone's own arrives after the order, nothing has changed on the
+           handset, and a row that reads plain "imeachiwa" sends nobody to find out why a
+           customer is still holding a locked phone. `pending` = no check-in since the release;
+           `heard` = one arrived and was answered; null = not a release (or it shifted away).
+           releaseHeardAt is that check-in's moment, epoch ms like seenAt. releaseQuiet says the
+           phone has been silent a quarter of an hour since -- what a freed handset does. */
+        releaseState: rel ? rel.state : null,
+        releaseHeardAt: rel ? rel.heardAt : null,
+        releaseQuiet: !!(rel && rel.quiet),
         /* WHAT WAS LAST ORDERED, AND HOW LONG AGO.
            ---------------------------------------------------------------------------------
              "simu inasema = locked but i just unlocked - maybe we add column for last action
@@ -5075,6 +5087,8 @@ const FNS = {
         locked: count(r => r.state === 'locked'),
         lockPending: count(r => r.lockState === 'pending'),
         released: count(r => r.state === 'released'),
+        // Released by the office and not yet heard by the phone: still as they were, in somebody's hand.
+        releasePending: count(r => r.releaseState === 'pending'),
         lost: count(r => r.state === 'lost'),
         neverSeen: count(r => r.neverSeen),
         stale: count(r => r.stale && !r.neverSeen),
@@ -5576,10 +5590,8 @@ const FNS = {
       // A phone that shifted away is the other office's, not a released phone to re-lock by cable.
       if (known.get(i) !== 'released' || gone.has(i)) return false;
       const r = current.find(x => String(x.imei) === i);
-      const spoke = r && r.last_seen ? Date.parse(r.last_seen) : 0;
-      const freed = r && r.released_at ? Date.parse(r.released_at) : 0;
       // Never heard from, or last heard from before we let it go: it is not listening.
-      return !(spoke && freed && spoke > freed);
+      return !spokeSinceRelease(r);
     });
     /* THE REFUSAL IS ABOUT THE PHONES IT NAMES, AND ONLY THOSE.
        =====================================================================================
@@ -5837,10 +5849,9 @@ const FNS = {
        Bounded by the stale window on purpose. A phone that beat after its release and then
        went silent for days is genuinely gone, and its row should not be undeletable for
        ever on the strength of one heartbeat from last week. */
-    const freedAt = dev.released_at ? Date.parse(dev.released_at) : 0;
     const spokeAt = dev.last_seen ? Date.parse(dev.last_seen) : 0;
     const STILL_ALIVE_MS = 36 * 3600 * 1000;
-    if (String(dev.state) === 'released' && freedAt && spokeAt > freedAt
+    if (String(dev.state) === 'released' && spokeSinceRelease(dev)
         && (Date.now() - spokeAt) < STILL_ALIVE_MS) {
       bad('Simu iliambiwa iachiwe lakini <b>bado ni mali ya kampuni</b> — imeendelea kuongea '
         + 'baada ya kuachiwa, maana yake haikukubali kujitoa. Ukiifuta sasa, simu itabaki na '
@@ -10007,7 +10018,7 @@ const FNS = {
       db.from('hoop_agents').select('name, phone, role, branch, active').or(pTerms.join(',')).limit(20),
       db.from('hoop_aged_stock').select('serial, item, agent, as_of')
         .or(sTerms.join(',')).order('as_of', { ascending: false }).limit(20),
-      db.from('devices').select('imei, item, holder, state, state_reason, reported, last_seen, customer')
+      db.from('devices').select('imei, item, holder, state, state_reason, state_at, state_by, reported, last_seen, customer')
         .or(dTerms.join(',')).limit(20),
     ]);
     if (pe.error) throw new Error(pe.error.message);
@@ -10025,12 +10036,17 @@ const FNS = {
     const devices = (dv.error ? [] : (dv.data || [])).map(d => {
       const seen = d.last_seen ? Date.parse(d.last_seen) : NaN;
       const hrs = Number.isFinite(seen) ? Math.round((now - seen) / 3600000) : null;
+      // The same reading the Devices tab gives a released row -- one rule, see releaseHearing.
+      const rel = releaseHearing(d, now);
       return { imei: d.imei, item: d.item || '', holder: d.holder || '',
         customer: d.customer || '', state: d.state || '', reason: d.state_reason || '',
         reported: d.reported || '',
         /* Ordered is not confirmed, and the search result has to say which -- it is the
            same distinction the Devices tab draws with "imeagizwa · bado". */
         lockState: d.state !== 'locked' ? null : (d.reported === 'locked' ? 'confirmed' : 'pending'),
+        releaseState: rel ? rel.state : null,
+        releaseHeardAt: rel ? rel.heardAt : null,
+        releaseQuiet: !!(rel && rel.quiet),
         neverSeen: !d.last_seen, silentHours: hrs };
     });
     return { ok: true, customers: cs.customers,
