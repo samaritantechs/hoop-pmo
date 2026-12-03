@@ -1273,7 +1273,11 @@ test('a released phone that never let go cannot be deleted out from under itself
   assert.match(del, /released_at/,
     'the delete must read released_at -- without it there is no way to tell a handset that '
     + 'let go from one that refused to');
-  assert.match(del, /spokeAt > freedAt/,
+  /* Asked through the ONE rule (spokeSinceRelease, device-core.js) rather than compared here
+     in its own words: the Devices list now reads the same two moments to say whether a
+     released phone has heard it, and three copies of one comparison are three answers that
+     can drift. What it does is held by behaviour in device.test.mjs and release-heard.test.mjs. */
+  assert.match(del, /String\(dev\.state\) === 'released' && spokeSinceRelease\(dev\)/,
     'the test is whether the phone has spoken SINCE the release; a beat afterwards means the '
     + 'step-down was refused and the handset is still Device Owner');
 
@@ -1283,7 +1287,7 @@ test('a released phone that never let go cannot be deleted out from under itself
     'the refusal must lapse once the handset really has gone quiet, or dead rows are stuck');
 
   // And the refusal has to be reachable BEFORE anything is deleted.
-  const refuse = del.indexOf('spokeAt > freedAt');
+  const refuse = del.indexOf('spokeSinceRelease(dev)');
   const wipeEvents = del.indexOf("from('device_events').delete()");
   assert.ok(refuse > 0 && refuse < wipeEvents,
     'the guard must run before the history is deleted, not after');

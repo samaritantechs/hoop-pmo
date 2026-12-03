@@ -874,3 +874,29 @@ test('the card carries its own arrows and its own Excel button', () => {
   assert.match(draw, /NSWK=\(ns\.board&&ns\.board\.off\)\|\|0/);
   assert.match(draw, /nsBoardWire_\(\)/);
 });
+
+/* "ACHIA" ON THIS PANE IS THE OFFICE'S ORDER. Whether the handset has been told rides beside
+   it -- the same one rule the Devices tab uses (releaseHearing), off columns this pane already
+   reads -- so stock is not verified against a freed phone the register knows has not checked
+   in since. See release-heard.test.mjs for the rule itself. */
+test('a released phone on New Stock says whether it has been told, by the same rule as Devices', async () => {
+  const unheard = only(await _FNS.newStock(nsDb({
+    devices: [dev({ state: 'released', by: 'TEKLA', at: hoursAgo(2), seen: hoursAgo(20) })] }), STORE, {}));
+  assert.equal(unheard.status, 'achia');
+  assert.equal(unheard.releaseState, 'pending', 'released two hours ago, last spoke yesterday: not told');
+  assert.equal(unheard.releaseHeardAt, null);
+
+  const heard = only(await _FNS.newStock(nsDb({
+    devices: [dev({ state: 'released', by: 'TEKLA', at: hoursAgo(2), seen: hoursAgo(1) })] }), STORE, {}));
+  assert.equal(heard.releaseState, 'heard');
+  assert.equal(heard.releaseHeardAt, heard.seenAt, 'the moment it heard is its last check-in');
+
+  const locked = only(await _FNS.newStock(nsDb({}), STORE, {}));
+  assert.equal(locked.status, 'locked');
+  assert.equal(locked.releaseState, null, 'a phone nobody released has no release reading');
+
+  const shifted = only(await _FNS.newStock(nsDb({
+    devices: [dev({ state: 'released', by: 'shift', at: hoursAgo(2), seen: hoursAgo(1) })] }), STORE, {}));
+  assert.equal(shifted.status, 'shifted');
+  assert.equal(shifted.releaseState, null, 'gone to the other office: not ours to describe');
+});

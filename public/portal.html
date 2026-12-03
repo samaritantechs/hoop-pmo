@@ -549,6 +549,55 @@ function clock(ms){
 }
 /** Minutes as a person says them. One definition, so two columns cannot drift apart. */
 function agoMins(n){ return n==null?'':n<1?'sasa hivi':n<60?money(n)+' dk':money(Math.round(n/60))+'h'; }
+/* HAS A RELEASED PHONE BEEN TOLD? One wording, for every place a released phone is drawn.
+   -----------------------------------------------------------------------------------------
+     "On ground they say its on network and still locked"
+
+   Achia is an ORDER. The handset acts on it only when a check-in of its own is answered, so a
+   phone with no working internet goes on showing our lock screen for as long as that lasts --
+   and the row used to read a green "imeachiwa" from the second the button was pressed. The
+   shop saw a locked phone, the office saw a freed one, and neither could see why.
+
+   The server reads the row's own two moments (releaseHearing, device-core.js) and sends
+   releaseState: `pending` = it has not checked in since the release, so it has not been told;
+   `heard` = a check-in arrived after it and was answered, at releaseHeardAt (the latest one).
+   Amber for the first, because somebody may be standing in a shop with it.
+
+   AND NOTHING MORE THAN THAT. The register never gets a last word from a phone that let go:
+   it reports its screen before it reads the answer, then stops talking for good. A first cut
+   drew a quarter of an hour's silence as "freed" -- and a phone that REFUSED to let go and
+   then dozed read the same. So there is no verdict here, only the two facts and, in the note,
+   the one thing an operator can check for themselves: a time that keeps moving means the
+   phone did not let go. No reading (the plain chip) on a row the server gave none for: an
+   older deployment, a phone that shifted office, or one that has never spoken at all. */
+function devReleasedWords_(r){
+  if(r&&r.releaseState==='pending') return 'imeachiwa · bado haijasikia';
+  if(r&&r.releaseState==='heard') return 'imeachiwa · imesikia '+clock(r.releaseHeardAt);
+  return 'imeachiwa';
+}
+function devReleasedNote_(r){
+  if(r&&r.releaseState==='pending')
+    return 'Simu haijaongea na ofisi tangu iachiwe, kwa hiyo haijapewa agizo hili. Ikiwa bado ina app yetu, '
+      +'iko kama ilivyokuwa (imefungwa kama ilikuwa imefungwa) mpaka ipate mtandao unaofanya kazi: WiFi yenye '
+      +'intaneti au data yenye kifurushi. Simu iliyotolewa kwa kebo haiongei tena: hiyo iko huru ingawa mstari huu unabaki. '
+      +'/ The phone has not checked in since it was released, so it has not been given this order. If our app is '
+      +'still on it, it is as it was (locked, if it was locked) until it gets working internet: Wi-Fi that really '
+      +'has internet, or data with a bundle. A phone freed by cable never checks in again: it is free although this line stays.';
+  if(r&&r.releaseState==='heard')
+    return 'Simu iliongea baada ya kuachiwa na ikajibiwa ijiachie; saa hii ni ya mara ya mwisho ilipoongea. '
+      +'Simu iliyojiachia haiongei tena, kwa hiyo saa hii husimama. Ukiangalia tena na saa imesogea, '
+      +'simu haikujiachia: itoe kwa kebo. Rejista haiwezi kuona zaidi ya hapo. '
+      +'/ The phone checked in after the release and was told to let go; this is the time it last checked in. '
+      +'A phone that let go never checks in again, so this time stops moving. If you look again and it has moved, '
+      +'the phone did not let go: release it by cable. The register cannot see more than that.';
+  return '';
+}
+function devReleasedChip_(r){
+  var w=esc(devReleasedWords_(r)), note=esc(devReleasedNote_(r));
+  if(r&&r.releaseState==='pending') return '<span class="chip warn" title="'+note+'">'+w+'</span>';
+  if(r&&r.releaseState==='heard') return '<span class="chip ok" title="'+note+'">'+w+'</span>';
+  return '<span class="chip ok">imeachiwa</span>';
+}
 /* WHERE IT WAS, UNDER WHAT IT SAYS IT IS.
    =========================================================================================
      "the management gets headache on aged stock [stolen, lost, sold-by-cash etc] am asked if
@@ -1349,7 +1398,7 @@ window.GOPEN=null;
         +dv.map(function(x){
           var st2=x.state==='locked'?(x.lockState==='pending'
               ?'<span class="chip warn">imeagizwa · bado</span>':'<span class="chip bad">imefungwa</span>')
-            :x.state==='released'?'<span class="chip ok">imeachiwa</span>'
+            :x.state==='released'?devReleasedChip_(x)
             :x.state==='lost'?'<span class="chip bad">imepotea</span>':'<span class="chip">tayari</span>';
           var seen=x.neverSeen?'<span class="mut">hajawahi kuongea</span>'
             :(x.silentHours!=null?'iliongea '+money(x.silentHours)+'h zilizopita':'');
@@ -3281,7 +3330,10 @@ function devPaint_(m, d, at){
       Object.assign({color:((c.locked||0)?'bad':'')},byState('locked')))
     +tile('Hazijawahi kuongea',money(c.neverSeen||0),'app haijafunguliwa',byFlag('neverSeen'))
     +tile('Kimya / silent',money(c.stale||0),'zaidi ya saa 36',byFlag('stale'))
-    +tile('Zimeachiwa',money(c.released||0),'mkopo umeisha',
+    +tile('Zimeachiwa',money(c.released||0),
+      /* How many of them the phone has not heard yet -- the same shape as the lock tile's
+         "bado hazijathibitisha", because it is the same gap seen from the other side. */
+      ((c.releasePending||0)?money(c.releasePending)+' bado hazijasikia':'mkopo umeisha'),
       Object.assign({color:'ok'},byState('released')))
     +'</div>';
   var bar='<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0;align-items:center">'
@@ -3423,7 +3475,7 @@ function devPaint_(m, d, at){
       +rows.map(function(r){
         var st=r.state==='locked'?(r.lockState==='pending'?'<span class="chip warn">imeagizwa · bado</span>':'<span class="chip bad">imefungwa</span>')
           :r.shiftedAway?'<span class="chip ok" title="'+esc(r.shiftTo||'')+'">imehamishwa · '+esc(devOfficeName_(r.shiftTo))+'</span>'
-          :r.state==='released'?'<span class="chip ok">imeachiwa</span>'
+          :r.state==='released'?devReleasedChip_(r)
           :r.state==='lost'?'<span class="chip bad">imepotea</span>':'<span class="chip">tayari</span>';
         /* ON ITS WAY TO THE OTHER OFFICE, on the row -- a phone sold to HOPE used to look like any
            other until it vanished. Queued = sold, waiting for HOPE's batch (the next open fetches
@@ -3852,10 +3904,13 @@ function devLockOne(m, d, imei){
   /* The state is named in words rather than shown as the table's chip: the chip is a colour
      you learn, and this panel is opened precisely when somebody is not sure. */
   var st=r.state==='locked'?(r.lockState==='pending'?'imeagizwa kufungwa · bado haijathibitisha':'imefungwa')
-    :r.state==='released'?'imeachiwa':r.state==='lost'?'imepotea':'tayari (haijafungwa)';
+    :r.state==='released'?devReleasedWords_(r):r.state==='lost'?'imepotea':'tayari (haijafungwa)';
+  /* Said in a sentence here, not left to a tooltip: this panel is opened when somebody is not sure. */
+  var relNote=r.state==='released'?devReleasedNote_(r):'';
   drawer('<h3>'+(canLock?'Kufunga':'Kufungua')+' · '+esc(imei)+'</h3>'
     +'<div class="card" style="padding:10px;margin-bottom:10px">'
     +line('Hali / state', esc(st))
+    +(relNote?'<div class="mut" style="font-size:11.5px;margin:2px 0 6px 128px">'+esc(relNote)+'</div>':'')
     +line('Item', esc(r.item||'—')+' · '+esc(r.holder||'—'))
     +(r.customer?line('Mteja', esc(r.customer)):'')
     +line('Uliagiza', esc(r.lastOrder||'—')
@@ -3955,13 +4010,13 @@ function devSend_(m, imeis, state, reason, force){
     var show=stuck.slice(0,12).join('\n')
       +(stuck.length>12?'\n… na nyingine '+(stuck.length-12)+' / and '+(stuck.length-12)+' more':'');
     if(!confirm((done?'Simu '+done+' zimeshafungwa. / '+done+' already locked.\n\n':'')
-      +'Simu '+stuck.length+' iliyoachiwa haisikii tena:\n\n'+show+'\n\n'
-      +'Iliachiwa (Achia) na haijaongea tangu wakati huo — ilishaacha kuwa chini ya udhibiti '
-      +'na haitasikia agizo hili.\n\n'
-      +'Bonyeza OK IKIWA unakwenda kuiweka app tena kwa kebo — agizo litakuwa linasubiri '
-      +'itakapoamka.\n\n'
-      +'These were released and have not spoken since, so they are not listening. Press OK '
-      +'only if you are about to re-provision them by cable; the order will be waiting.')) return;
+      +'Simu '+stuck.length+' iliyoachiwa haijaongea tangu iachiwe:\n\n'+show+'\n\n'
+      +'Ikiwa bado ina app yetu, itafungwa itakapoongea tena. Ikiwa ilitolewa kwa kebo au '
+      +'haina app, agizo halitasikika mpaka app irudishwe kwa kebo.\n\n'
+      +'Bonyeza OK ili agizo libaki likisubiri.\n\n'
+      +'These were released and have not checked in since. If our app is still on the phone, '
+      +'the lock takes effect at its next check-in; if it was freed by cable or the app is gone, '
+      +'the order waits until it is re-provisioned by cable. Press OK to leave the order standing.')) return;
     devSend_(m, stuck, state, reason, true);
   });
 }
@@ -8508,6 +8563,9 @@ function drawNewStock(m){
             +'<td>'+nsCell(r.guarantor,r.guarantorPhone,s.guarantor)+'</td>'
             +'<td>'+(r.neverLocked
               ? '<span class="chip warn" title="Iliuzwa kabla hatujaifunga / sold before we ever locked it">Haijafungwa</span>'
+              /* A release the phone has not been told about is not "Imeachiwa" yet -- the same
+                 reading, in the same words, as the Devices tab. Only where the server gave one. */
+              : (r.status==='achia'&&r.releaseState) ? devReleasedChip_(r)
               : '<span class="chip '+(NS_CLS[r.status]||'')+'">'+esc(NS_LABEL[r.status]||r.status||'—')+'</span>')
               /* Sold to the other office and on its way: said under the state, so the phone
                  does not simply vanish from here one morning with nothing having announced it. */

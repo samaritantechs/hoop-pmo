@@ -625,8 +625,14 @@ test('locking a released phone that went quiet is refused, and says which ones',
   await assert.rejects(
     () => _FNS.deviceSetState(d, ADMIN, { imeis: ['GONE1'], state: 'locked', reason: 'x' }),
     err => {
-      assert.match(String(err.message), /haisikii|not listening/i,
+      /* The WHY used to be "it is not listening". But a last check-in that predates the
+         release means the phone has not been TOLD yet -- if our app is still on it, the lock
+         would simply replace the release at its next check-in; it is only deaf if it was
+         freed by cable or the app is gone. The row cannot tell which, so the question now
+         names both. The decision is the same: ask first. See release-heard.test.mjs. */
+      assert.match(String(err.message), /haijaongea na ofisi tangu hapo/,
         'the refusal must say WHY, not just refuse');
+      assert.match(String(err.message), /has not checked in since/);
       assert.equal(err.code, 'RELEASED_NOT_LISTENING');
       /* It must name the rows. Without them the client can only offer "retry everything",
          which on a bulk action is a second lock order for the phones that already worked. */

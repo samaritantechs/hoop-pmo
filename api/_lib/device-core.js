@@ -61,6 +61,69 @@ export function commandFor(state) {
   }
 }
 
+/* HAS A RELEASED PHONE BEEN TOLD?
+   =========================================================================================
+     "Please check 351555818189936. On ground they say its on network and still locked"
+
+   Achia writes the office's decision and nothing else. The handset only acts when a check-in
+   of its own is answered with `retire` -- so between the button and that check-in the phone
+   is exactly as it was: still managed, and still locked if it was locked. The register went
+   green ("imeachiwa") the moment the button was pressed. That phone had been released two and
+   a half hours earlier and was still showing our lock screen in a shop, because the network
+   it sat on had no working internet; the office saw a freed handset, the shop saw a locked
+   one, and nothing on any screen said both were true.
+
+   The row already holds the two moments that settle it, both stamped by this server's clock:
+   when the release was written, and when the phone last checked in.
+
+     pending   it has checked in before, but not since the release: it has not been told.
+     heard     a check-in arrived after the release, so it was answered `retire`. heardAt is
+               that check-in -- the LATEST one, which is all a row keeps.
+
+   WHAT THIS DOES NOT SAY, AND MUST NOT BE MADE TO. A first cut also called a phone "quiet"
+   after a quarter of an hour's silence and drew that as "freed, nothing to do". Review took
+   it apart: a handset whose step-down the system REFUSED keeps checking in, but once its
+   lock screen is down it can doze, and Android then defers its jobs past any such window --
+   so the silence proved nothing, and the same row flipped back at its next beat. Nor can a
+   row tell a phone that heard a minute ago from one that has been hearing, and refusing,
+   for two hours: both read "heard, a minute ago". Telling those apart needs the FIRST
+   check-in after the release, which nothing stores. So this stops at the two facts it has.
+   What a screen may honestly add is that a phone that let go never speaks again, so a time
+   that keeps moving means it did not.
+
+   NO READING AT ALL (null) for: a row that is not released; a phone that SHIFTED to the other
+   office (it told us it left, shifted() below, and beats there now); a release with no moment
+   on record; and a phone that has NEVER checked in -- there is nothing on that handset for a
+   release to reach, and the register already says "hajawahi" about it.
+
+   AND A PENDING THAT NEVER ENDS IS POSSIBLE, by design of the cable: ReleaseReceiver frees a
+   handset without a word to this server, so a phone released over adb stays `pending` here
+   for good. The screen's note says so rather than claiming nothing has changed.
+
+   ONE TEST for "has it checked in since it was released", used by this and by the two
+   guards in portal.js that already compared the same two moments in their own words (Funga
+   on a released phone; Futa within 36 hours of such a check-in). `released_at` where the
+   read has it, `state_at` where it does not: on a released row the two are the same instant,
+   written together by every writer (deviceSetState, shifted). */
+function releasedMs(r) {
+  const t = Date.parse((r && (r.released_at || r.state_at)) || '');
+  return Number.isFinite(t) ? t : 0;
+}
+export function spokeSinceRelease(r) {
+  const spoke = r && r.last_seen ? Date.parse(r.last_seen) : 0;
+  const freed = releasedMs(r);
+  return !!(spoke && freed && spoke > freed);
+}
+export function releaseHearing(r) {
+  if (S(r && r.state) !== 'released' || S(r.state_by) === 'shift') return null;
+  // Released with no moment on record: say nothing rather than guess which side of it a beat fell.
+  if (!releasedMs(r)) return null;
+  const spoke = r.last_seen ? Date.parse(r.last_seen) : NaN;
+  // Never once checked in: nothing on the handset to tell. Not "waiting to hear".
+  if (!Number.isFinite(spoke)) return null;
+  return spokeSinceRelease(r) ? { state: 'heard', heardAt: spoke } : { state: 'pending', heardAt: null };
+}
+
 /* THE FOUR LINES ON A LOCKED PHONE, and why every one of them comes from here.
    =========================================================================================
    The shape was specified by the person who has to answer the calls:
@@ -462,7 +525,7 @@ async function readBeatSettings(db, nowMs) {
    pays only 1: byToken, with the settings row served from readBeatSettings' memo -- the
    second handset through, and the two-hundredth, cost nothing for settings at all (fixed
    2026-09-22, see the note above readBeatSettings). */
-async function beat(db, [payload], nowMs) {
+async function beat(db, [payload], nowMs, live) {
   const p = payload || {};
   // Read together: neither depends on the other. The settings side is the trip that used to
   // be paid four separate times over, then once per beat forever -- now once per warm window.
@@ -472,7 +535,33 @@ async function beat(db, [payload], nowMs) {
   ]);
   const imei = S(dev.imei);
 
-  const at = new Date(nowMs).toISOString();
+  /* A CHECK-IN THAT IS ANSWERED `RETIRE` IS STAMPED WHEN ITS ROW READ RETURNED.
+     -----------------------------------------------------------------------------------------
+     `nowMs` is taken at the door (deviceApi), before the row is read. Everything this beat
+     answers is decided by that read -- so an order written by the office while the read was
+     in flight is the order the phone is GIVEN, on a check-in stamped BEFORE the order. For a
+     lock that only delays "confirmed" by one beat. For a release it is permanent: the phone
+     is answered `retire`, steps down and never speaks again, and the row keeps a last_seen
+     older than its own release for good -- "not heard yet", about a handset that is free.
+     Found by review of the reading above (releaseHearing), with a read held open across an
+     Achia; it needs the two to cross inside one row read, and it never heals.
+
+     So when THIS read saw the release, the clock is read again here: a row that reads
+     released was written before it was read, so this moment is after the release's own.
+
+     ONLY THEN, and that matters as much. A second review held the read the other way round:
+     the database answers `locked`, Achia lands while that answer is on the wire, and a late
+     stamp on EVERY beat would put this check-in after a release the phone was never told
+     about -- a green "imesikia" for a handset still showing the lock screen, the very lie
+     this was built to remove, and on a far wider window than the one it closed. A beat that
+     did not read `released` keeps the door's time, exactly as it always has: nothing about
+     any other check-in changes, and that misreading stays as narrow as it was and heals at
+     the next beat.
+
+     No trip is added either way: it is the same write, carrying a later time. Only on the
+     live path -- a caller that hands in its own `nowMs` (every test, with a fixed moment)
+     gets exactly that moment, as before. */
+  const at = new Date(live && S(dev.state) === 'released' ? Date.now() : nowMs).toISOString();
   const reported = p.locked === true ? 'locked' : p.locked === false ? 'unlocked' : null;
   const patch = { last_seen: at, updated_at: at };
   if (reported) patch.reported = reported;
@@ -792,12 +881,15 @@ async function claim(db, [payload], nowMs) {
 const FNS = { dev_hello: hello, dev_beat: beat, dev_claim: claim, dev_shifted: shifted };
 
 /** Same transport shape as callApi: one route, a named fn, positional args. */
-export async function deviceApi(db, fn, args, nowMs = Date.now()) {
+export async function deviceApi(db, fn, args, nowMs) {
+  // No clock handed in means the live one, and the handlers are told which -- see beat().
+  const live = nowMs == null;
+  if (live) nowMs = Date.now();
   /* OWN PROPERTIES ONLY. FNS is an object literal, so `FNS['constructor']` and friends are
      truthy and would be CALLED with (db, args, nowMs) -- past every guard each real handler
      begins with. The same hole was found and closed on the portal's dispatcher; this door is
      the one that is not behind an access code at all, so it matters more here. */
   const f = Object.prototype.hasOwnProperty.call(FNS, S(fn)) ? FNS[S(fn)] : null;
   if (typeof f !== 'function') { const e = new Error('Unknown function: ' + S(fn)); e.status = 400; throw e; }
-  return f(db, Array.isArray(args) ? args : [args], nowMs);
+  return f(db, Array.isArray(args) ? args : [args], nowMs, live);
 }

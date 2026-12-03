@@ -1100,6 +1100,91 @@ Three things worth being exact about:
 
 ---
 
+## Achia ordered is not achia heard — what the row says about a released phone
+
+> *"Please check 351555818189936. On ground they say its on network and still locked"*
+
+**Achia is an order, like Funga.** It writes the office's decision on the row and nothing else.
+The handset acts only when a check-in of its own is answered with it — so between the button and
+that check-in the phone is exactly as it was: still managed, and still locked if it was locked.
+
+That phone was released by the office at 10:21 and was still showing our lock screen in a shop
+at noon. Nothing was broken. Its last check-in was the evening before; the network it sat on
+that morning had no working internet, so it had never been told. The row read a green
+*imeachiwa* from the second the button was pressed. The shop saw a locked phone, the office saw
+a freed one, and no screen said both were true.
+
+**The green line on the lock screen — "Mtandao upo / Online" — only means a network is
+attached.** It is true on a Wi‑Fi that has no internet behind it and on a SIM with no bundle.
+It does not say the office was reached.
+
+The row has always held the two moments that settle it: when the release was written, and when
+the phone last checked in. The Devices table, the search box, the row's drawer and the New
+Stock pane now read them:
+
+| The chip | What it means | What to do |
+|---|---|---|
+| **imeachiwa · bado haijasikia** (amber) | The phone has not checked in since the release, so it has not been told. If our app is still on it, it is as it was. | Get it onto internet that really works — a Wi‑Fi another phone can browse on, or data with a bundle. Joining a network makes it check in within seconds; a restart also forces one, and once a day opens the boot window. |
+| **imeachiwa · imesikia 12:59:24** (green) | A check-in arrived after the release and was answered with it. The time is its **latest** check-in. | Look at the time again later — see below. |
+| **imeachiwa** (plain) | No reading: the phone has never checked in at all, the row has no release moment, or the phone shifted to the other office. | — |
+
+The **Zimeachiwa** tile counts the ones still waiting: *N bado hazijasikia*.
+
+### What the row cannot tell you, said plainly
+
+- **"Heard" is not "let go".** A phone reports its screen as the request *leaves*, before it
+  reads the answer — and one that has stepped down forgets its token and never speaks again.
+  So **`Simu inasema` stays at whatever it last said, for good**: a freed phone that was locked
+  reads *locked* on the register for ever. That is the last word of a phone that has gone, not
+  a phone still locked.
+- **The one check an operator can make: does the time keep moving?** A phone that let go never
+  checks in again, so the time on the chip (and under *Iliongea lini*) stops. A phone whose
+  step-down the system refused keeps checking in and retries the release on every beat, so its
+  time moves. **If you look again later and the time has moved, the phone did not let go** —
+  the cable release below is the way out. A time that has *not* moved is what a freed phone
+  looks like, but it is also what a refused phone looks like while it is off, offline or
+  dozing. The register does not store the *first* check-in after a release, so it cannot draw
+  that line for you; it would need a new column and a change to the handset's check-in.
+- **"Bado haijasikia" can stay for ever, and that is sometimes correct.** The cable release
+  frees a handset without a word to the office, so a phone released over adb never checks in
+  again and its row stays amber. So does a phone that is lost, broken or wiped. The note on
+  the chip says so. Re-enrolling the phone clears it. **Deleting the row often will not work:**
+  Futa refuses any row whose `Simu inasema` is *locked*, whatever its state — and a phone that
+  was locked when it was released says *locked* for ever (above). That predates this reading,
+  is unchanged here, and is worth a decision of its own.
+
+### The two older guards read the same two moments
+
+Both were written before this reading existed, and both still decide exactly as they did:
+
+- **Futa** refuses to delete a released row for 36 hours after any check-in that followed the
+  release. That includes the single check-in a correctly freed phone makes, so the refusal no
+  longer claims the step-down was refused — it says what is known, tells you to watch whether
+  the time keeps moving, and says when the row becomes deletable. (Only a row whose
+  `Simu inasema` is *not* locked ever reaches that refusal: one that says *locked* is stopped
+  earlier, by the "this phone is locked" check, and is never deletable — see above.)
+- **Funga** on a released phone asks first when the phone has *not* checked in since the
+  release. The question no longer says the phone "is not listening": if our app is still on
+  it, the lock simply replaces the release at its next check-in; only a phone freed by cable,
+  or with no app, will never hear it. **It does not ask** when the phone *has* checked in
+  since — which is right for a phone that refused to let go and wrong for one that did, where
+  the lock is an order nobody will collect. That is unchanged here and is worth a decision.
+
+One comparison sits under all of it — `spokeSinceRelease` in `api/_lib/device-core.js`, with
+`releaseHearing` on top for the screens. It is a reading of the row: no query is added to any
+list, and nothing is added to the handset's check-in.
+
+**One thing on the check-in did change, to keep the reading true.** A check-in is stamped when
+the request arrives, before its row is read. If the office pressed Achia while that read was in
+flight, the phone was answered with the release on a check-in stamped *before* the release —
+and since a freed phone never speaks again, its row would have read "not heard yet" for good.
+So a check-in that is answered with the release is now stamped when its row read returns: same
+write, later time. Every other check-in is stamped exactly as before — stamping all of them
+late would have made the opposite mistake far more often, a green "imesikia" for a phone that
+was answered *lock* a moment before the release landed.
+
+---
+
 ## Never rotate a token on a phone that is in the field
 
 > *"so the tokens should be autoupdated"*

@@ -4,7 +4,7 @@ import { supabase, fetchAll } from './_lib/supabase.js';
 import { withApi, gatedUser, isReadOnly, suspendedOn, isAdminRole, USER_TABS, EXTRA_TABS,
   clearRolesCache } from './_lib/auth.js';
 import { clearSystemOpenCache } from './_lib/system-gate.js';
-import { noteDeviceSettingsWritten, composeLockWords } from './_lib/device-core.js';
+import { noteDeviceSettingsWritten, composeLockWords, releaseHearing, spokeSinceRelease } from './_lib/device-core.js';
 import { audited, AUDITED, auditList } from './_lib/audit.js';
 import { todayKey, addDaysKey, weekMondayKey, TZ_OFFSET_MS } from './_lib/time.js';
 import { sendMail, noticeHtml } from './_lib/mail.js';
@@ -3190,6 +3190,8 @@ async function newStockBuild(db, user) {
          on exactly like a stamped one; written into stock_audit never. */
       const R = newStockRsm(f, d.holder, ctx);
       const seen = d.last_seen ? Date.parse(d.last_seen) : null;
+      // Has a released phone been told? The one rule, off columns this read already holds.
+      const rel = releaseHearing(d);
       rows.push({
         imei,
         rsm: R.rsm, rsmPhone: R.phone,
@@ -3211,6 +3213,12 @@ async function newStockBuild(db, user) {
            "mkopo umeisha" and hide the one fact worth knowing about it. */
         status: (String(d.state) === 'released' && String(d.state_by || '') === 'shift') ? 'shifted'
           : (NEWSTOCK_STATE[String(d.state || '')] || String(d.state || '')),
+        /* "Achia" here is the office's ORDER. Whether the handset has been told rides beside
+           it, from columns this read already holds -- the same one rule the Devices tab uses
+           (releaseHearing), so the pane stock is verified from cannot show a freed phone the
+           register knows has not checked in since. */
+        releaseState: rel ? rel.state : null,
+        releaseHeardAt: rel ? rel.heardAt : null,
         shiftQueued: !!d.shift_server && !d.shift_batch,
         shiftPending: !!d.shift_server && !!d.shift_batch,
         shiftTo: d.shift_server || null,
@@ -4910,6 +4918,8 @@ const FNS = {
     const HOURS = 36 * 3600 * 1000;      // silent longer than this and it is worth asking why
     const out = rows.map(r => {
       const seen = r.last_seen ? Date.parse(r.last_seen) : null;
+      // Has a released phone heard it? One rule, in device-core.js -- see releaseHearing.
+      const rel = releaseHearing(r);
       return { ...r,
         neverSeen: !seen,
         silentHours: seen ? Math.round((now - seen) / 3600000) : null,
@@ -4940,6 +4950,16 @@ const FNS = {
         // The honest three-way reading of a lock order, never collapsed into a boolean.
         lockState: r.state !== 'locked' ? null
           : (r.reported === 'locked' ? 'confirmed' : 'pending'),
+        /* AND THE SAME HONESTY FOR A RELEASE. Achia ORDERED is not Achia HEARD: until a
+           check-in of the phone's own arrives after the order, the handset has not been told,
+           and a row that reads plain "imeachiwa" sends nobody to find out why a customer is
+           still holding a locked phone. `pending` = it has checked in before, but not since
+           the release; `heard` = a check-in arrived after it and was answered; null = no
+           reading (not a release, shifted away, or a phone that has never spoken at all).
+           releaseHeardAt is that check-in's moment -- the latest one -- epoch ms like seenAt.
+           Nothing here says the phone then LET GO; a row cannot know that. See releaseHearing. */
+        releaseState: rel ? rel.state : null,
+        releaseHeardAt: rel ? rel.heardAt : null,
         /* WHAT WAS LAST ORDERED, AND HOW LONG AGO.
            ---------------------------------------------------------------------------------
              "simu inasema = locked but i just unlocked - maybe we add column for last action
@@ -5075,6 +5095,8 @@ const FNS = {
         locked: count(r => r.state === 'locked'),
         lockPending: count(r => r.lockState === 'pending'),
         released: count(r => r.state === 'released'),
+        // Released by the office, and the phone has not checked in since to be told.
+        releasePending: count(r => r.releaseState === 'pending'),
         lost: count(r => r.state === 'lost'),
         neverSeen: count(r => r.neverSeen),
         stale: count(r => r.stale && !r.neverSeen),
@@ -5576,10 +5598,8 @@ const FNS = {
       // A phone that shifted away is the other office's, not a released phone to re-lock by cable.
       if (known.get(i) !== 'released' || gone.has(i)) return false;
       const r = current.find(x => String(x.imei) === i);
-      const spoke = r && r.last_seen ? Date.parse(r.last_seen) : 0;
-      const freed = r && r.released_at ? Date.parse(r.released_at) : 0;
       // Never heard from, or last heard from before we let it go: it is not listening.
-      return !(spoke && freed && spoke > freed);
+      return !spokeSinceRelease(r);
     });
     /* THE REFUSAL IS ABOUT THE PHONES IT NAMES, AND ONLY THOSE.
        =====================================================================================
@@ -5631,10 +5651,18 @@ const FNS = {
        misleads. Every stuck IMEI is named, not the first twenty: the client retries exactly
        what it is given, so a truncated list is a set of phones silently left unlocked. */
     if (stuck.length) {
-      const e = new Error('Simu iliyoachiwa haisikii tena — iliachwa na ikaacha kuongea. '
-        + 'Irudishe app kwa kebo, kisha funga. / This phone was released and has not spoken '
-        + 'since, so it is no longer listening: a lock order would sit unheard. Re-provision '
-        + 'it by cable first, or confirm to leave the order standing for when it comes back.');
+      /* SAID AS WHAT THE ROW SHOWS, not as a verdict. This used to read "it is no longer
+         listening" -- but a released phone that has not checked in since has not been TOLD
+         yet: if our app is still on it, it is still managed and a lock would simply replace
+         the release at its next check-in. It is only deaf if it was freed by cable, or the
+         app is gone. The row cannot tell which, so the question names both. */
+      const e = new Error('Simu hii iliachiwa na haijaongea na ofisi tangu hapo. Ikiwa bado ina '
+        + 'app yetu, itafungwa itakapoongea tena; ikiwa ilitolewa kwa kebo au haina app, agizo '
+        + 'halitasikika mpaka app irudishwe kwa kebo. Thibitisha ili agizo libaki likisubiri. '
+        + '/ This phone was released and has not checked in since. If our app is still on it, '
+        + 'the lock will replace the release at its next check-in; if it was freed by cable or '
+        + 'the app is gone, the order sits unheard until it is re-provisioned by cable. Confirm '
+        + 'to leave the order standing.');
       e.status = 409;
       e.code = 'RELEASED_NOT_LISTENING';
       e.imeis = stuck;
@@ -5837,19 +5865,29 @@ const FNS = {
        Bounded by the stale window on purpose. A phone that beat after its release and then
        went silent for days is genuinely gone, and its row should not be undeletable for
        ever on the strength of one heartbeat from last week. */
-    const freedAt = dev.released_at ? Date.parse(dev.released_at) : 0;
     const spokeAt = dev.last_seen ? Date.parse(dev.last_seen) : 0;
     const STILL_ALIVE_MS = 36 * 3600 * 1000;
-    if (String(dev.state) === 'released' && freedAt && spokeAt > freedAt
+    if (String(dev.state) === 'released' && spokeSinceRelease(dev)
         && (Date.now() - spokeAt) < STILL_ALIVE_MS) {
-      bad('Simu iliambiwa iachiwe lakini <b>bado ni mali ya kampuni</b> — imeendelea kuongea '
-        + 'baada ya kuachiwa, maana yake haikukubali kujitoa. Ukiifuta sasa, simu itabaki na '
-        + 'token isiyokuwepo: haitafungwa, haitafunguliwa, na haitakubali kufutwa (factory '
-        + 'reset). Itoe kwa waya kwanza (RELEASE kwa adb), ndipo uifute. '
-        + '/ This handset was told to release but is STILL Device Owner — it has gone on '
-        + 'beating since, which means the step-down was refused. Deleting the row now leaves '
-        + 'it holding a token that no longer exists: it cannot be locked, unlocked, released '
-        + 'or factory reset. Release it over the cable first, then delete. '
+      /* THE REFUSAL STANDS; WHAT IT ASSERTS DOES NOT. It used to say the phone "is STILL
+         Device Owner ... the step-down was refused" -- about every row with a check-in after
+         its release. But the check-in that TELLS a phone it is free is itself after the
+         release, so that sentence was shown, for 36 hours, about every handset that let go
+         exactly as it should. The row cannot tell that phone from one that refused: only a
+         time that keeps moving can. So the words now say what is known, and why the row is
+         held either way. */
+      bad('Simu hii iliongea na ofisi <b>baada ya kuachiwa</b>, ndani ya saa 36 zilizopita. '
+        + 'Simu iliyojiachia haiongei tena. Ikiwa bado inaongea (saa ya "Iliongea lini" '
+        + 'inaendelea kusogea), haikujiachia na bado ni mali ya kampuni: ukiifuta sasa itabaki '
+        + 'na token isiyokuwepo — haitafungwa, haitafunguliwa, na haitakubali factory reset. '
+        + 'Hiyo itoe kwa waya kwanza (RELEASE kwa adb). Ikiwa imenyamaza, safu hii inafutika '
+        + 'saa 36 baada ya mara ya mwisho ilipoongea. '
+        + '/ This handset checked in AFTER it was released, within the last 36 hours. A phone '
+        + 'that let go never checks in again. If it is still checking in (the "Iliongea lini" '
+        + 'time keeps moving), the step-down was refused and it is still Device Owner: deleting '
+        + 'the row now would leave it holding a token that no longer exists — it could not be '
+        + 'locked, unlocked, released or factory reset. Release that one over the cable first. '
+        + 'If it has gone quiet, this row can be deleted 36 hours after its last check-in. '
         + 'See docs/DEVICE-LOCKING.md.');
     }
     const spoke = !!String(dev.last_seen || '').trim();
@@ -10007,7 +10045,7 @@ const FNS = {
       db.from('hoop_agents').select('name, phone, role, branch, active').or(pTerms.join(',')).limit(20),
       db.from('hoop_aged_stock').select('serial, item, agent, as_of')
         .or(sTerms.join(',')).order('as_of', { ascending: false }).limit(20),
-      db.from('devices').select('imei, item, holder, state, state_reason, reported, last_seen, customer')
+      db.from('devices').select('imei, item, holder, state, state_reason, state_at, state_by, reported, last_seen, customer')
         .or(dTerms.join(',')).limit(20),
     ]);
     if (pe.error) throw new Error(pe.error.message);
@@ -10025,12 +10063,16 @@ const FNS = {
     const devices = (dv.error ? [] : (dv.data || [])).map(d => {
       const seen = d.last_seen ? Date.parse(d.last_seen) : NaN;
       const hrs = Number.isFinite(seen) ? Math.round((now - seen) / 3600000) : null;
+      // The same reading the Devices tab gives a released row -- one rule, see releaseHearing.
+      const rel = releaseHearing(d);
       return { imei: d.imei, item: d.item || '', holder: d.holder || '',
         customer: d.customer || '', state: d.state || '', reason: d.state_reason || '',
         reported: d.reported || '',
         /* Ordered is not confirmed, and the search result has to say which -- it is the
            same distinction the Devices tab draws with "imeagizwa · bado". */
         lockState: d.state !== 'locked' ? null : (d.reported === 'locked' ? 'confirmed' : 'pending'),
+        releaseState: rel ? rel.state : null,
+        releaseHeardAt: rel ? rel.heardAt : null,
         neverSeen: !d.last_seen, silentHours: hrs };
     });
     return { ok: true, customers: cs.customers,
