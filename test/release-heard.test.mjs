@@ -235,6 +235,60 @@ test('a check-in whose read crossed an Achia is stamped after it: the phone was 
   assert.equal(list.counts.releasePending, 0);
 });
 
+/* AND THE OTHER WAY ROUND, found by the review of that fix. The database answers the read with
+   `locked`; Achia lands while that answer is on the wire back. The phone is told to LOCK. A
+   late stamp on every beat would put that check-in after a release the phone never heard of
+   and paint it green -- the lie this whole reading exists to remove, on a wider window than
+   the one the fix closed. So only a beat whose own read saw the release is stamped late. */
+function snapshotThenHold(d) {
+  let open; const gate = new Promise(r => { open = r; });
+  const realFrom = d.from.bind(d);
+  let armed = true;
+  d.from = (t) => {
+    const q = realFrom(t);
+    if (t === 'devices' && armed) {
+      const realEq = q.eq.bind(q);
+      q.eq = (col, v) => {
+        const r = realEq(col, v);
+        if (col === 'enrol_token' && armed) {
+          armed = false;
+          const realThen = r.then.bind(r);
+          r.then = (ok, no) => {
+            const snap = new Promise((res, rej) => realThen(res, rej));   // the database answers now...
+            return gate.then(() => snap).then(ok, no);                    // ...and the answer arrives later
+          };
+        }
+        return r;
+      };
+    }
+    return q;
+  };
+  return open;
+}
+
+test('a check-in answered `lock` just before an Achia landed does NOT read as told', async () => {
+  const now = Date.now();
+  const d = fakeDb({ devices: [{ imei: 'A2', state: 'locked', state_by: 'TEKLA', state_at: iso(now - 86400_000),
+    reported: 'locked', enrol_token: 'tokA2', last_seen: iso(now - 20 * 3600_000) }], device_events: [], settings: [] });
+  const open = snapshotThenHold(d);
+
+  const beat = deviceApi(d, 'dev_beat', [{ token: 'tokA2', locked: true }]);  // read answered with LOCKED...
+  await sleep(5);
+  await _FNS.deviceSetState(d, ADMIN, { imeis: ['A2'], state: 'released', reason: 'loan cleared' });
+  await sleep(5);
+  open();                                                                      // ...and delivered after the Achia
+  const reply = await beat;
+
+  assert.equal(reply.retire, false, 'this phone was not told');
+  assert.equal(reply.command, 'lock');
+  const row = d._dump('devices')[0];
+  assert.ok(Date.parse(row.last_seen) < Date.parse(row.state_at),
+    'a check-in that carried the OLD order keeps the time it arrived: ' + row.last_seen + ' vs ' + row.state_at);
+  const list = await _FNS.deviceList(d, ADMIN, {});
+  assert.equal(list.rows[0].releaseState, 'pending', 'still showing the lock screen: the row must not go green');
+  assert.equal(list.counts.releasePending, 1);
+});
+
 test('a caller that hands in its own clock still gets exactly that moment', async () => {
   // Every other test in this suite fixes the time; the live clock is read only when none is given.
   const NOW = Date.parse('2026-08-24T12:00:00Z');
@@ -246,9 +300,15 @@ test('a caller that hands in its own clock still gets exactly that moment', asyn
   const before = Date.now();
   await deviceApi(d, 'dev_beat', [{ token: 'tokB', locked: false }]);
   assert.ok(Date.parse(d._dump('devices')[0].last_seen) >= before);
+  // An injected clock wins even on a released row: the late stamp is for the live path only.
+  const r = fakeDb({ devices: [{ imei: 'B2', state: 'released', state_by: 'TEKLA', state_at: iso(NOW - 3600_000),
+    released_at: iso(NOW - 3600_000), enrol_token: 'tokB2', reported: 'locked', last_seen: iso(NOW - 7200_000) }],
+    device_events: [], settings: [] });
+  assert.equal((await deviceApi(r, 'dev_beat', [{ token: 'tokB2', locked: true }], NOW)).retire, true);
+  assert.equal(r._dump('devices')[0].last_seen, iso(NOW));
   const core = fs.readFileSync(new URL('../api/_lib/device-core.js', import.meta.url), 'utf8');
-  assert.match(core, /const at = new Date\(live \? Date\.now\(\) : nowMs\)\.toISOString\(\);/,
-    'beat() reads the clock again after its row read, on the live path only');
+  assert.match(core, /const at = new Date\(live && S\(dev\.state\) === 'released' \? Date\.now\(\) : nowMs\)\.toISOString\(\);/,
+    'beat() reads the clock again only on the live path, and only when its own read saw the release');
   assert.match(core, /const live = nowMs == null;\s*\n\s*if \(live\) nowMs = Date\.now\(\);/);
 });
 

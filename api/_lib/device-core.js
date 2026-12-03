@@ -535,7 +535,7 @@ async function beat(db, [payload], nowMs, live) {
   ]);
   const imei = S(dev.imei);
 
-  /* THE CHECK-IN IS STAMPED WHEN ITS ROW READ RETURNED, not when the request arrived.
+  /* A CHECK-IN THAT IS ANSWERED `RETIRE` IS STAMPED WHEN ITS ROW READ RETURNED.
      -----------------------------------------------------------------------------------------
      `nowMs` is taken at the door (deviceApi), before the row is read. Everything this beat
      answers is decided by that read -- so an order written by the office while the read was
@@ -546,10 +546,22 @@ async function beat(db, [payload], nowMs, live) {
      Found by review of the reading above (releaseHearing), with a read held open across an
      Achia; it needs the two to cross inside one row read, and it never heals.
 
-     So the clock is read again here, after the read. No trip is added: it is the same write,
-     carrying a later time. Only on the live path -- a caller that hands in its own `nowMs`
-     (every test, with a fixed moment) gets exactly that moment, as before. */
-  const at = new Date(live ? Date.now() : nowMs).toISOString();
+     So when THIS read saw the release, the clock is read again here: a row that reads
+     released was written before it was read, so this moment is after the release's own.
+
+     ONLY THEN, and that matters as much. A second review held the read the other way round:
+     the database answers `locked`, Achia lands while that answer is on the wire, and a late
+     stamp on EVERY beat would put this check-in after a release the phone was never told
+     about -- a green "imesikia" for a handset still showing the lock screen, the very lie
+     this was built to remove, and on a far wider window than the one it closed. A beat that
+     did not read `released` keeps the door's time, exactly as it always has: nothing about
+     any other check-in changes, and that misreading stays as narrow as it was and heals at
+     the next beat.
+
+     No trip is added either way: it is the same write, carrying a later time. Only on the
+     live path -- a caller that hands in its own `nowMs` (every test, with a fixed moment)
+     gets exactly that moment, as before. */
+  const at = new Date(live && S(dev.state) === 'released' ? Date.now() : nowMs).toISOString();
   const reported = p.locked === true ? 'locked' : p.locked === false ? 'unlocked' : null;
   const patch = { last_seen: at, updated_at: at };
   if (reported) patch.reported = reported;

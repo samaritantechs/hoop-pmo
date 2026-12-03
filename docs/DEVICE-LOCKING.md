@@ -1148,7 +1148,10 @@ The **Zimeachiwa** tile counts the ones still waiting: *N bado hazijasikia*.
 - **"Bado haijasikia" can stay for ever, and that is sometimes correct.** The cable release
   frees a handset without a word to the office, so a phone released over adb never checks in
   again and its row stays amber. So does a phone that is lost, broken or wiped. The note on
-  the chip says so. Re-enrolling the phone, or deleting the row, is what clears it.
+  the chip says so. Re-enrolling the phone clears it. **Deleting the row often will not work:**
+  Futa refuses any row whose `Simu inasema` is *locked*, whatever its state — and a phone that
+  was locked when it was released says *locked* for ever (above). That predates this reading,
+  is unchanged here, and is worth a decision of its own.
 
 ### The two older guards read the same two moments
 
@@ -1157,7 +1160,9 @@ Both were written before this reading existed, and both still decide exactly as 
 - **Futa** refuses to delete a released row for 36 hours after any check-in that followed the
   release. That includes the single check-in a correctly freed phone makes, so the refusal no
   longer claims the step-down was refused — it says what is known, tells you to watch whether
-  the time keeps moving, and says when the row becomes deletable.
+  the time keeps moving, and says when the row becomes deletable. (Only a row whose
+  `Simu inasema` is *not* locked ever reaches that refusal: one that says *locked* is stopped
+  earlier, by the "this phone is locked" check, and is never deletable — see above.)
 - **Funga** on a released phone asks first when the phone has *not* checked in since the
   release. The question no longer says the phone "is not listening": if our app is still on
   it, the lock simply replaces the release at its next check-in; only a phone freed by cable,
@@ -1169,11 +1174,14 @@ One comparison sits under all of it — `spokeSinceRelease` in `api/_lib/device-
 `releaseHearing` on top for the screens. It is a reading of the row: no query is added to any
 list, and nothing is added to the handset's check-in.
 
-**One thing on the check-in did change, to keep the reading true.** A check-in used to be
-stamped when the request arrived, before its row was read. If the office pressed Achia while
-that read was in flight, the phone was answered with the release on a check-in stamped *before*
-the release — and since a freed phone never speaks again, its row would have read "not heard
-yet" for good. The check-in is now stamped when its row read returns. Same write, later time.
+**One thing on the check-in did change, to keep the reading true.** A check-in is stamped when
+the request arrives, before its row is read. If the office pressed Achia while that read was in
+flight, the phone was answered with the release on a check-in stamped *before* the release —
+and since a freed phone never speaks again, its row would have read "not heard yet" for good.
+So a check-in that is answered with the release is now stamped when its row read returns: same
+write, later time. Every other check-in is stamped exactly as before — stamping all of them
+late would have made the opposite mistake far more often, a green "imesikia" for a phone that
+was answered *lock* a moment before the release landed.
 
 ---
 
