@@ -706,6 +706,76 @@ function doSync(){
     return r;
   }).catch(function(){ setSyncStatus('err'); });
 }
+/* ================= the weekly sign-out ================= */
+/* "I think we should lock them out every friday like we do with hope" -- the owner. From Friday
+   00:00 East Africa time, a handset that last registered before it is signed out and its officer
+   types their details again. A sign-out, not a ban: doLogout(), the same one the button uses.
+
+   lastFridayKey_ mirrors api/_lib/time.js's lastFridayKey (a <script> tag cannot import it);
+   test/friday-signout.test.mjs holds the copies equal.
+
+   A handset registered before this rule carries no stamp. It counts as registered in the week
+   the rule arrived, so the deploy itself signs nobody out in the middle of a working week: the
+   first sign-out is Friday 2027-01-01. */
+var WEEK_RULE_FROM = '2026-12-25';
+var weekSigned_ = '';          // this run's own stamp, for a handset whose storage cannot be written
+var weekLeaving_ = false;
+function lastFridayKey_(){
+  var now = new Date(Date.now() + 3*3600*1000);                  // East Africa time
+  var iso = now.getUTCDay() || 7;                                // Mon=1 .. Sun=7
+  now.setUTCDate(now.getUTCDate() - (iso >= 5 ? iso - 5 : iso + 2));
+  return now.toISOString().slice(0, 10);
+}
+function weekStamp_(){
+  weekSigned_ = lastFridayKey_();
+  try { localStorage.setItem('hcWeek', weekSigned_); } catch(e){}
+}
+function weekStillOk_(){
+  var key = lastFridayKey_(), had = null;
+  try { had = localStorage.getItem('hcWeek'); } catch(e){}
+  return weekSigned_ === key || (had || WEEK_RULE_FROM) === key;
+}
+function weekSignedOut_(){ try { return localStorage.getItem('hcLoggedOut') === '1'; } catch(e){ return false; } }
+/** This week's calls, as the sync would send them. */
+function weekCalls_(){
+  var nb = nativeBridge();
+  if (!nb) return [];
+  try {
+    if (nb.hasCallLogPermission && nb.hasCallLogPermission() !== '1') return [];
+    return JSON.parse(nb.getCalls(startOfWeekMs_(), 2000) || '[]');
+  } catch(e){ return []; }
+}
+/** The week has turned on a signed-in handset. It is signed out only once the SERVER has
+    answered, because signing back in needs the server: an officer working the offline copy
+    through an outage must not lose it. The question asked is a sync, so calls not yet sent go
+    first. No answer: nothing is dropped, onKeep carries on, and the next tick asks again. */
+function weekLeave_(onKeep){
+  if (weekSignedOut_()) {
+    // Signed out already -- possibly in another tab. A page still showing the app follows it.
+    if ($('#scrRegister').classList.contains('hide')) doLogout();
+    return;
+  }
+  if (weekLeaving_) return;
+  weekLeaving_ = true;
+  srv('api_callSync', DEV, weekCalls_()).then(function(){
+    weekLeaving_ = false;
+    // Registered again, or signed out by the button, while this was in the air: nothing to do.
+    // A second doLogout() would wipe a form somebody is already typing into.
+    if (weekStillOk_() || weekSignedOut_()) return;
+    // A follow-up being typed is not thrown away: the sheet is left open, the next tick asks again.
+    if ($('#sheet').style.display === 'flex') { if (onKeep) onKeep(); return; }
+    S.reqId++;                                  // a list answer still on its way is not kept
+    doLogout();
+    $('#regErr').innerHTML = '<div class="err">Wiki mpya imeanza &mdash; ingia tena. '
+      + '/ A new week has begun &mdash; please sign in again.</div>';
+  }, function(){
+    weekLeaving_ = false;
+    setSyncStatus('err');                        // this was the sync: it did not get through
+    // Not if they logged out or registered while waiting: onKeep would walk them back into the old session.
+    if (onKeep && !weekSignedOut_() && !weekStillOk_()) onKeep();
+  });
+}
+
 var syncVisListenerAdded = false;
 function startSyncLoop(){
   doSync();
@@ -722,7 +792,7 @@ function startSyncLoop(){
      poll. Nothing runs while the app is in the background. */
   S.syncTimer = setInterval(function(){
     if (document.hidden) return;
-    doSync();
+    if (weekStillOk_()) doSync(); else weekLeave_();     // weekLeave_ sends the calls itself
     /* NOT force=true. Passing true here forced a recompute on every single tick -- as often
        as every sixty seconds, since S.syncEverySec can be set that low -- which defeated both
        the 2-minute server cache (see call-core.js's SUMMARY_TTL_MS) and the 15-minute client
@@ -746,7 +816,7 @@ function startSyncLoop(){
        bounded read, only when the officer is actually looking. */
     document.addEventListener('visibilitychange', function(){
       if (document.hidden || !S.boot) return;
-      doSync();
+      if (weekStillOk_()) doSync(); else weekLeave_();
       if (!S.entered) return;
       var src = LIST_SOURCE[S.view];
       if (src && !sourceFresh_(src)) fetchSource_(src, false);
@@ -982,6 +1052,8 @@ function boot(){
   // Straight to work on a handset that has already been through this, without waiting for the
   // network. The server is still asked, behind the screen -- see below for what happens when
   // it disagrees. A handset that was logged out here is not let back in this way.
+  // Registered before last Friday: signed out below, once the server has answered (weekLeave_).
+  var turned = !loggedOut && !weekStillOk_();
   var warm = null;
   if (!loggedOut) { try { warm = JSON.parse(localStorage.getItem(BOOT_LS_KEY) || 'null'); } catch(e){} }
   if (warm && warm.ok) enterApp(warm);
@@ -999,6 +1071,7 @@ function boot(){
          does not paint it first and correct itself afterwards. Opening the app IS the moment
          somebody expects to see what was uploaded. */
       dropCacheIfStale_(d.dataVersion);
+      if (turned) return weekLeave_(function(){ enterApp(d); });
       return enterApp(d);                     // fresh name, team and tabs land on the open app
     }
     // The server says this handset is no longer signed in -- it was de-registered, or the
@@ -1144,6 +1217,7 @@ $('#regBtn').onclick = function(){
     if (d.ok) {
       // Remember who this handset is from the very first sign-in, so the NEXT launch -- and
       // every return from a phone call -- goes straight in instead of waiting on the network.
+      weekStamp_();                                       // typed this week: good until Friday
       try { localStorage.removeItem('hcLoggedOut'); localStorage.setItem(BOOT_LS_KEY, JSON.stringify(d)); } catch(e){}
       return enterApp(d);
     }

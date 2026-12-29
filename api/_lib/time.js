@@ -39,3 +39,16 @@ export function addDaysKey(key, n) {
 /** Monday of the current EAT week -- the anchor for every 'week' aggregate (weekend
     dashboard, week-bounded sales, the Sat/Sun recovery denominator). */
 export function weekMondayKey(nowMs) { return addDaysKey(todayKey(nowMs), 1 - isoWeekday(nowMs)); }
+
+/** The most recent Friday at or before now, on the EAT clock, as a date key. It changes once a
+    week, at Friday 00:00 EAT: the WEEKLY SIGN-OUT ("lock them out every friday like we do with
+    hope"). A phone or browser that last signed in under an earlier key types its code again.
+
+    It is a sign-out, not a ban, and it is decided on the device: no cron, no settings row, no
+    migration. The three pages that keep a sign-in (public/call.html, portal.html, upload.html)
+    each carry their own copy, since a <script> tag cannot import this;
+    test/friday-signout.test.mjs holds the copies equal to this one. */
+export function lastFridayKey(nowMs) {
+  const iso = isoWeekday(nowMs);                       // Mon=1 .. Sun=7
+  return addDaysKey(todayKey(nowMs), -(iso >= 5 ? iso - 5 : iso + 2));
+}

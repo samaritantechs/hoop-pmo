@@ -827,6 +827,7 @@ function paneFailed(m, e){
 function isoToday(off){ var d=new Date(); d.setDate(d.getDate()+(off||0)); var p=function(n){return('0'+n).slice(-2);}; return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
 
 var CODE='', BOOT=null, TAB='dash';
+var WEEK_IN='';   // the Friday key this tab signed in under -- see the weekly sign-out below
 /* THE TWO DEPARTMENTS THE CEO RENAMED, WRITTEN DOWN ONCE.
      "Agreed to change hoop dept names GENERAL DUTY into SALES COORDINATOR since they analyze
       and push sales, CREDIT into PORTFOLIO AND COMPLIANCE OFFICER since they make followups"
@@ -1596,7 +1597,8 @@ $('#inBtn').onclick=function(){
   $('#inBtn').disabled=true; $('#inErr').style.display='none';
   srv('boot').then(function(d){
     BOOT=d;
-    try{ localStorage.setItem('hpCode',CODE); }catch(e){}
+    WEEK_IN=lastFridayKey_();                                      // this tab's own: typed or let in this week
+    try{ localStorage.setItem('hpCode',CODE); localStorage.setItem('hpWeek',WEEK_IN); }catch(e){}
     enter();
   }).catch(function(e){
     $('#inBtn').disabled=false;
@@ -1928,7 +1930,52 @@ function enter(){
   $('#inBtn').disabled=false;
   draw();
 }
-(function(){ try{ var c=localStorage.getItem('hpCode'); if(c){ $('#inCode').value=c; $('#inBtn').onclick(); } }catch(e){} })();
+/* THE WEEKLY SIGN-OUT -- "I think we should lock them out every friday like we do with hope".
+   From Friday 00:00 East Africa time a browser that last signed in before it types its code
+   again. A sign-out, not a ban. lastFridayKey_ mirrors api/_lib/time.js's lastFridayKey
+   (test/friday-signout.test.mjs holds the copies equal). A sign-in kept from before this rule
+   has no stamp and counts as made in the week the rule arrived, so the deploy signs nobody out
+   mid-week: the first sign-out is Friday 2027-01-01. */
+function lastFridayKey_(){
+  var now=new Date(Date.now()+3*3600*1000);                      // East Africa time
+  var iso=now.getUTCDay()||7;                                    // Mon=1 .. Sun=7
+  now.setUTCDate(now.getUTCDate()-(iso>=5 ? iso-5 : iso+2));
+  return now.toISOString().slice(0,10);
+}
+function weekStillOk_(){
+  var had=null; try{ had=localStorage.getItem('hpWeek'); }catch(e){}
+  return (had||'2026-12-25')===lastFridayKey_();
+}
+function weekSay_(){
+  $('#inErr').textContent='Wiki mpya imeanza \u2014 ingia tena kwa msimbo wako. / A new week has begun \u2014 sign in again with your code.';
+  $('#inErr').style.display='block';
+}
+/* The door: a kept code goes straight in, unless the week has turned since it was typed. */
+function autoSignIn_(){
+  var c=null, said=false;
+  try{ said=sessionStorage.getItem('hpWeekOut')==='1'; sessionStorage.removeItem('hpWeekOut'); }catch(e){}
+  try{ c=localStorage.getItem('hpCode'); }catch(e){}
+  if(c && !weekStillOk_()){ try{ localStorage.removeItem('hpCode'); }catch(e){} c=null; said=true; }
+  if(said) weekSay_();
+  if(c){ $('#inCode').value=c; $('#inBtn').onclick(); }
+}
+/* A tab left open across Friday: looked at again on return and every five minutes. The reload
+   drops the code held in memory and lands on the sign-in box. Not while the browser says it is
+   offline -- the page could not come back. */
+function weekWatch_(){
+  /* Judged by the week THIS TAB signed in, not by storage: another tab signing in must not
+     keep an old one open, and a browser that stores nothing must not be thrown out at once. */
+  if(!BOOT || document.hidden || navigator.onLine===false || WEEK_IN===lastFridayKey_()) return;
+  BOOT=null;                                                     // one reload, not one per tick
+  try{
+    if(!weekStillOk_()) localStorage.removeItem('hpCode');       // unless another tab has typed it since
+    sessionStorage.setItem('hpWeekOut','1');
+  }catch(e){}
+  location.reload();
+}
+setInterval(weekWatch_, 5*60*1000);
+document.addEventListener('visibilitychange', weekWatch_);
+autoSignIn_();
 
 function draw(){
   var m=$('#main');
