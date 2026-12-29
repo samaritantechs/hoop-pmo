@@ -116,11 +116,35 @@ function $(s){ return document.querySelector(s); }
 var AOA = null, NAME = '';
 var SLICE = 2000;   // rows per request, header re-sent every slice; the server is stateless
 
+var codeWeek_ = '';   // the week in which the code now in the box was typed or restored
 (function init(){
   var d = new Date(); var p = function(n){ return ('0'+n).slice(-2); };
   $('#date').value = d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate());
-  try { var c = localStorage.getItem('huCode'); if (c) $('#code').value = c; } catch(e){}
+  /* The remembered code is forgotten every Friday, like the portal's and the call app's
+     sign-ins; it is typed once again and remembered until the next one. */
+  try {
+    var c = localStorage.getItem('huCode');
+    if (c && (localStorage.getItem('huWeek') || '2026-12-25') !== lastFridayKey_()) { localStorage.removeItem('huCode'); c = null; }
+    if (c) { $('#code').value = c; codeWeek_ = lastFridayKey_(); }
+  } catch(e){}
+  $('#code').addEventListener('input', function(){ codeWeek_ = lastFridayKey_(); });
 })();
+/* A page left open over Friday still holds last week's code in the box: asked again BEFORE an
+   upload or delete starts (never in the middle of one). */
+function codeStale_(){
+  if (!codeWeek_ || codeWeek_ === lastFridayKey_()) return false;
+  $('#code').value = ''; codeWeek_ = '';
+  try { localStorage.removeItem('huCode'); } catch(e){}
+  show('Wiki mpya \u2014 andika msimbo wako tena. / A new week has begun \u2014 type your access code again.', 'bad');
+  return true;
+}
+/* Mirrors api/_lib/time.js's lastFridayKey: the most recent Friday, East Africa time. */
+function lastFridayKey_(){
+  var now = new Date(Date.now() + 3*3600*1000);
+  var iso = now.getUTCDay() || 7;                                // Mon=1 .. Sun=7
+  now.setUTCDate(now.getUTCDate() - (iso >= 5 ? iso - 5 : iso + 2));
+  return now.toISOString().slice(0, 10);
+}
 
 /* SIPHO'S HTML SAVES: SyscoPos cannot export Excel from every screen, so a saved page
    is a legal upload. The table is parsed OUT of the HTML right here in the browser,
@@ -313,12 +337,13 @@ function uuid_(){
 }
 
 $('#wipe').onclick = function(){
+  if (codeStale_()) return;
   var code = $('#code').value.trim();
   var day = $('#date').value;
   if (!code){ show('Enter your access code.', 'bad'); return; }
   if (!day){ show('Choose the date first.', 'bad'); return; }
   if (!confirm('DELETE ALL data for ' + day + '? That day\'s deck, its history and its call-app comments are removed for good.')) return;
-  try { localStorage.setItem('huCode', code); } catch(e){}
+  try { localStorage.setItem('huCode', code); localStorage.setItem('huWeek', lastFridayKey_()); } catch(e){}
   $('#wipe').disabled = true; $('#send').disabled = true;
   show('Deleting\u2026', 'ok');
   fetch('/api/upload', {
@@ -336,10 +361,11 @@ $('#wipe').onclick = function(){
 };
 
 $('#send').onclick = function(){
+  if (codeStale_()) return;
   var code = $('#code').value.trim();
   if (!code){ show('Enter your access code.', 'bad'); return; }
   if (!AOA || AOA.length < 2){ show('Choose a file first.', 'bad'); return; }
-  try { localStorage.setItem('huCode', code); } catch(e){}
+  try { localStorage.setItem('huCode', code); localStorage.setItem('huWeek', lastFridayKey_()); } catch(e){}
   var header = AOA[0], data = AOA.slice(1);
   var total = Math.max(1, Math.ceil(data.length / SLICE));
   var batch = uuid_();
